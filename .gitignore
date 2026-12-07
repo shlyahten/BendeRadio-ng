@@ -1,0 +1,26 @@
+# Build artifacts
+build/
+*.bin
+*.elf
+*.map
+!3d/*.bin
+
+# Local tools
+bin/
+
+# Internal work logs
+.orchestra/
+.boost/
+.swarm/
+.teamwork/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Python
+__pycache__/
+*.pyc
