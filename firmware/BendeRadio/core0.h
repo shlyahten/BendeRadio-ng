@@ -46,6 +46,8 @@ void handle_station_add();
 void handle_station_delete();
 void handle_station_move();
 void handle_station_update();
+void handle_station_select();
 void handle_stations_page();
+void start_web_server(bool ap_mode);
 void start_ap_mode();
 void core0(void *p);

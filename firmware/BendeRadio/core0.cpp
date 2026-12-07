@@ -6,6 +6,7 @@
 #include <GyverMAX7219.h>
 #include <WebServer.h>
 #include <DNSServer.h>
+#include <ESPmDNS.h>
 #include <VolAnalyzer.h>
 
 #include "soc/timer_group_reg.h"
@@ -33,28 +34,71 @@ Tmr ip_scroll_tmr(150);
 
 const char HTML_PAGE[] PROGMEM = R"rawliteral(
 <!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BendeRadio Setup</title>
-<style>body{font-family:sans-serif;background:#1a1a1a;color:#eee;padding:20px;max-width:400px;margin:0 auto}h1{color:#00ff88}form{background:#333;padding:20px;border-radius:8px}input,select{width:100%;padding:10px;margin:8px 0;border:none;border-radius:4px;background:#444;color:#eee}button{width:100%;padding:12px;background:#00ff88;border:none;border-radius:4px;color:#000;font-weight:bold;cursor:pointer}button:hover{background:#00cc6a}#status{margin-top:15px;padding:10px;background:#444;border-radius:4px;display:none}</style></head><body>
+<style>*{box-sizing:border-box}body{font-family:sans-serif;background:#1a1a1a;color:#eee;padding:20px;max-width:420px;margin:0 auto}h1{color:#00ff88;margin-bottom:8px}.nav{display:inline-block;margin-bottom:14px;color:#00ff88;text-decoration:none}form{background:#333;padding:20px;border-radius:8px}label{display:block;margin-top:12px;margin-bottom:4px;font-size:14px}label:first-child{margin-top:0}input,select{width:100%;padding:10px;border:none;border-radius:4px;background:#444;color:#eee;font-size:15px}.ssid-row{display:flex;gap:8px;align-items:stretch}.ssid-row select{flex:1;min-width:0}button{width:100%;padding:12px;margin-top:16px;background:#00ff88;border:none;border-radius:4px;color:#000;font-weight:bold;font-size:15px;cursor:pointer}button:hover{background:#00cc6a}button:disabled{opacity:.6;cursor:default}button.sec{width:auto;margin-top:0;padding:0 12px;background:#555;color:#eee;font-weight:normal;white-space:nowrap}button.sec:hover{background:#666}#scanHint{display:block;margin-top:6px;color:#aaa;font-size:12px}#ssidManual{display:none;margin-top:8px}#status{margin-top:15px;padding:10px;background:#444;border-radius:4px;display:none}</style></head><body>
 <h1>BendeRadio Setup</h1>
-<a href="/manage" style="color:#00ff88;text-decoration:none">Управление станциями →</a>
+<a class="nav" href="/manage">Управление станциями →</a>
 <form id="cfgForm">
-<label>WiFi сеть:</label><select id="ssid" name="ssid"></select><small id="scanHint">нажмите чтобы обновить список</small>
-<label>Пароль WiFi:</label><input type="password" id="pass" name="pass" placeholder="пароль (пусто = открытая сеть)">
-<label>URL станции (опционально):</label><input type="text" id="station" name="station" placeholder="https://stream.url">
-<button type="submit">Сохранить и перезагрузить</button>
+<label for="ssid">WiFi сеть:</label>
+<div class="ssid-row">
+<select id="ssid" name="ssid"></select>
+<button type="button" class="sec" id="scanBtn" onclick="scan()">↻ Обновить</button>
+</div>
+<input type="text" id="ssidManual" placeholder="Введите имя сети (SSID)">
+<small id="scanHint">Поиск сетей...</small>
+<label for="pass">Пароль WiFi:</label>
+<input type="password" id="pass" name="pass" placeholder="пароль (пусто = открытая сеть)">
+<button type="submit" id="saveBtn">Сохранить и перезагрузить</button>
 </form>
 <div id="status"></div>
-<script>function scan(){fetch('/scan').then(r=>r.json()).then(nets=>{const s=document.getElementById('ssid');s.innerHTML='';nets.forEach(n=>{const o=document.createElement('option');o.value=n;o.textContent=n;s.appendChild(o)});document.getElementById('scanHint').textContent=' сети найдены: '+nets.length});}scan();document.getElementById('cfgForm').onsubmit=async(e)=>{e.preventDefault();
-  const ssid=document.getElementById('ssid').value,pass=document.getElementById('pass').value,station=document.getElementById('station').value;
-  const res=await fetch('/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ssid='+encodeURIComponent(ssid)+'&pass='+encodeURIComponent(pass)+'&station='+encodeURIComponent(station)});
-  const t=await res.text();
-  document.getElementById('status').style.display='block';
-  document.getElementById('status').textContent=t.includes('OK')?'Сохранено! Перезагрузка...':t;};</script></body></html>)rawliteral";
+<script>
+const sel=document.getElementById('ssid'),manual=document.getElementById('ssidManual'),hint=document.getElementById('scanHint'),scanBtn=document.getElementById('scanBtn'),saveBtn=document.getElementById('saveBtn'),st=document.getElementById('status');
+function syncManual(){manual.style.display=(sel.value==='__manual__'||sel.options.length===0)?'block':'none';}
+sel.onchange=syncManual;
+async function scan(){
+  scanBtn.disabled=true;
+  hint.textContent='Поиск сетей...';
+  try{
+    const r=await fetch('/scan');
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const nets=await r.json();
+    sel.innerHTML='';
+    nets.forEach(n=>{const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);});
+    const mo=document.createElement('option');mo.value='__manual__';mo.textContent='Ввести вручную...';sel.appendChild(mo);
+    if(nets.length===0){sel.value='__manual__';hint.textContent='Сети не найдены — введите имя сети вручную или нажмите «Обновить»';}
+    else{hint.textContent='Найдено сетей: '+nets.length;}
+  }catch(e){
+    sel.innerHTML='<option value="__manual__">Ввести вручную...</option>';
+    hint.textContent='Ошибка поиска сетей. Нажмите «Обновить» или введите вручную';
+  }finally{
+    syncManual();
+    scanBtn.disabled=false;
+  }
+}
+scan();
+document.getElementById('cfgForm').onsubmit=async(e)=>{
+  e.preventDefault();
+  const ssid=(sel.value==='__manual__'?manual.value:sel.value).trim(),pass=document.getElementById('pass').value;
+  if(!ssid){st.style.display='block';st.textContent='Ошибка: выберите или введите WiFi сеть';return;}
+  saveBtn.disabled=true;
+  st.style.display='block';
+  st.textContent='Сохранение...';
+  try{
+    const res=await fetch('/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ssid='+encodeURIComponent(ssid)+'&pass='+encodeURIComponent(pass)});
+    const t=await res.text();
+    st.textContent=t.includes('OK')?'Сохранено! Перезагрузка...':t;
+  }catch(e){
+    st.textContent='Ошибка отправки настроек';
+  }finally{
+    saveBtn.disabled=false;
+  }
+};
+</script></body></html>)rawliteral";
 
 const char HTML_STATIONS[] PROGMEM = R"rawliteral(
 <!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BendeRadio - Станции</title>
-<style>body{font-family:sans-serif;background:#1a1a1a;color:#eee;padding:15px;max-width:400px;margin:0 auto}h1{color:#00ff88}form{background:#333;padding:15px;border-radius:8px;margin-bottom:15px}input,select,button{width:100%;padding:10px;margin:6px 0;border:none;border-radius:4px;background:#444;color:#eee}button{background:#00ff88;color:#000;font-weight:bold;cursor:pointer}button:hover{background:#00cc6a}button.danger{background:#ff4444}button.danger:hover{background:#cc3333}button.small{width:auto;padding:6px 12px;margin:2px}table{width:100%;border-collapse:collapse;margin-top:10px}td,th{border:1px solid #555;padding:6px;text-align:left}th{color:#00ff88}.row{background:#2a2a2a}</style></head><body>
+<style>*{box-sizing:border-box}body{font-family:sans-serif;background:#1a1a1a;color:#eee;padding:15px;max-width:540px;margin:0 auto}h1{color:#00ff88;margin-bottom:8px}.nav{display:inline-block;margin-bottom:12px;color:#00ff88;text-decoration:none}form{background:#333;padding:15px;border-radius:8px;margin-top:15px;margin-bottom:15px}input,select,button{width:100%;padding:10px;margin:6px 0;border:none;border-radius:4px;background:#444;color:#eee}button{background:#00ff88;color:#000;font-weight:bold;cursor:pointer}button:hover{background:#00cc6a}button.danger{background:#ff4444;color:#fff}button.danger:hover{background:#cc3333}button.small{width:auto;padding:6px 10px;margin:2px}table{width:100%;border-collapse:collapse;margin-top:10px}td,th{border:1px solid #555;padding:6px;text-align:left}th{color:#00ff88}.row{background:#2a2a2a}.row.active{background:#1f3a2e}.acts{white-space:nowrap;width:1%}#status{margin-top:10px;padding:10px;background:#444;border-radius:4px;display:none}</style></head><body>
 <h1>BendeRadio - Станции</h1>
-<a href="/" style="color:#00ff88;text-decoration:none">← На WiFi настройку</a>
+<a class="nav" href="/wifi">← На WiFi настройку</a>
 <table id="stationsTable"><thead><tr><th>#</th><th>URL станции</th><th>Действия</th></tr></thead><tbody id="stationsBody"></tbody></table>
 <form id="addForm">
 <label>Новая станция (URL):</label>
@@ -63,21 +107,31 @@ const char HTML_STATIONS[] PROGMEM = R"rawliteral(
 </form>
 <div id="status"></div>
 <script>
+function showStatus(t){const s=document.getElementById('status');s.textContent=t;s.style.display='block';}
 async function loadStations(){
   const r=await fetch('/stations');const d=await r.json();const t=document.getElementById('stationsBody');t.innerHTML='';
-  d.stations.forEach((s,i)=>{const tr=document.createElement('tr');tr.className='row';tr.innerHTML=`
-    <td>${i+1}</td>
-    <td><input type="text" value="${s}" onchange="updateStation(${i},this.value)" style="width:100%;background:#444;border:none;color:#eee;padding:4px"></td>
-    <td>
-      <button class="small" onclick="moveStation(${i},-1)">↑</button>
-      <button class="small" onclick="moveStation(${i},1)">↓</button>
-      <button class="small danger" onclick="deleteStation(${i})">✕</button>
-    </td>`;t.appendChild(tr);});
+  d.stations.forEach((s,i)=>{
+    const tr=document.createElement('tr');tr.className='row'+(i===d.current?' active':'');
+    const tdIdx=document.createElement('td');tdIdx.textContent=i+1;
+    const tdUrl=document.createElement('td');
+    const inp=document.createElement('input');inp.type='text';inp.value=s;inp.style.cssText='width:100%;margin:0;background:#444;border:none;color:#eee;padding:6px';
+    inp.onchange=()=>updateStation(i,inp.value);
+    tdUrl.appendChild(inp);
+    const tdAct=document.createElement('td');tdAct.className='acts';
+    const bPlay=document.createElement('button');bPlay.className='small';bPlay.textContent='▶';bPlay.title='Включить';bPlay.onclick=()=>selectStation(i);
+    const bUp=document.createElement('button');bUp.className='small';bUp.textContent='↑';bUp.onclick=()=>moveStation(i,-1);
+    const bDn=document.createElement('button');bDn.className='small';bDn.textContent='↓';bDn.onclick=()=>moveStation(i,1);
+    const bDel=document.createElement('button');bDel.className='small danger';bDel.textContent='✕';bDel.onclick=()=>deleteStation(i);
+    tdAct.append(bPlay,bUp,bDn,bDel);
+    tr.append(tdIdx,tdUrl,tdAct);
+    t.appendChild(tr);
+  });
 }
-async function addStation(e){e.preventDefault();const u=document.getElementById('newUrl').value;const r=await fetch('/stations/add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'url='+encodeURIComponent(u)});const t=await r.text();document.getElementById('status').textContent=t;document.getElementById('status').style.display='block';if(t.includes('OK')){document.getElementById('newUrl').value='';loadStations();}}
-async function deleteStation(i){if(!confirm('Удалить станцию?'))return;const r=await fetch('/stations/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'idx='+i});const t=await r.text();document.getElementById('status').textContent=t;document.getElementById('status').style.display='block';if(t.includes('OK'))loadStations();}
-async function moveStation(i,dir){const r=await fetch('/stations/move',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'idx='+i+'&dir='+dir});const t=await r.text();if(t.includes('OK'))loadStations();}
-async function updateStation(i,url){fetch('/stations/update',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'idx='+i+'&url='+encodeURIComponent(url)});}
+async function selectStation(i){const r=await fetch('/stations/select',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'idx='+i});const t=await r.text();showStatus(t);if(t.includes('OK'))loadStations();}
+async function addStation(e){e.preventDefault();const u=document.getElementById('newUrl').value;const r=await fetch('/stations/add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'url='+encodeURIComponent(u)});const t=await r.text();showStatus(t);if(t.includes('OK')){document.getElementById('newUrl').value='';loadStations();}}
+async function deleteStation(i){if(!confirm('Удалить станцию?'))return;const r=await fetch('/stations/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'idx='+i});const t=await r.text();showStatus(t);if(t.includes('OK'))loadStations();}
+async function moveStation(i,dir){const r=await fetch('/stations/move',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'idx='+i+'&dir='+dir});const t=await r.text();if(t.includes('OK'))loadStations();else showStatus(t);}
+async function updateStation(i,url){const r=await fetch('/stations/update',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'idx='+i+'&url='+encodeURIComponent(url)});showStatus(await r.text());}
 document.getElementById('addForm').onsubmit=addStation;
 loadStations();
 </script>
@@ -146,15 +200,24 @@ void change_state() {
     mtrx.update();
 }
 
-void start_ap_mode() {
-    WiFi.mode(WIFI_AP_STA);
-    WiFi.softAPConfig(ap_ip, ap_ip, IPAddress(255, 255, 255, 0));
-    WiFi.softAP(ap_ssid, nullptr);
-    ip_str = WiFi.softAPIP().toString();
-    ip_scroll_x = ANALYZ_WIDTH;  // начинаем с правого края области рта
-    ip_scroll_tmr.start(150);
-    dnsServer.start(53, "*", ap_ip);
-    server.on("/", handle_root);
+static String json_escape(const String& s) {
+    String out;
+    out.reserve(s.length());
+    for (size_t i = 0; i < s.length(); i++) {
+        char c = s[i];
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if ((uint8_t)c >= 0x20) {
+            out += c;
+        }
+    }
+    return out;
+}
+
+void start_web_server(bool ap_mode) {
+    server.on("/", ap_mode ? handle_root : handle_stations_page);
+    server.on("/wifi", handle_root);
     server.on("/scan", handle_scan);
     server.on("/save", HTTP_POST, save_config);
     server.on("/stations", handle_stations_get);
@@ -162,9 +225,29 @@ void start_ap_mode() {
     server.on("/stations/delete", HTTP_POST, handle_station_delete);
     server.on("/stations/move", HTTP_POST, handle_station_move);
     server.on("/stations/update", HTTP_POST, handle_station_update);
+    server.on("/stations/select", HTTP_POST, handle_station_select);
     server.on("/manage", handle_stations_page);
-    server.onNotFound(handle_root);
+    if (ap_mode) {
+        server.onNotFound(handle_root);
+    } else {
+        server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
+    }
     server.begin();
+}
+
+void start_ap_mode() {
+    // Останавливаем фоновые попытки STA-подключения, иначе WiFi.scanNetworks() вернёт ошибку состояния
+    WiFi.setAutoReconnect(false);
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.disconnect(false);
+    delay(100);
+    WiFi.softAPConfig(ap_ip, ap_ip, IPAddress(255, 255, 255, 0));
+    WiFi.softAP(ap_ssid, nullptr);
+    ip_str = WiFi.softAPIP().toString();
+    ip_scroll_x = ANALYZ_WIDTH;  // начинаем с правого края области рта
+    ip_scroll_tmr.start(150);
+    dnsServer.start(53, "*", ap_ip);
+    start_web_server(true);
 }
 
 void handle_root() {
@@ -172,21 +255,48 @@ void handle_root() {
 }
 
 void handle_scan() {
-    int n = WiFi.scanNetworks();
+    if (wifi_fallback) {
+        WiFi.setAutoReconnect(false);
+        WiFi.disconnect(false);
+    }
+    WiFi.scanDelete();
+    int n = WiFi.scanNetworks(false, false);
+    if (n < 0) {
+        delay(200);
+        if (wifi_fallback) WiFi.disconnect(false);
+        WiFi.scanDelete();
+        n = WiFi.scanNetworks(false, false);
+    }
+    if (n < 0) {
+        server.send(503, "application/json; charset=utf-8", "{\"error\":\"scan_failed\"}");
+        return;
+    }
+
     String json = "[";
+    int added = 0;
     for (int i = 0; i < n; i++) {
-        if (i) json += ",";
-        json += "\"" + WiFi.SSID(i) + "\"";
+        String ssid = WiFi.SSID(i);
+        if (ssid.length() == 0) continue;
+        bool dup = false;
+        for (int j = 0; j < i; j++) {
+            if (WiFi.SSID(j) == ssid) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+        if (added++) json += ",";
+        json += "\"" + json_escape(ssid) + "\"";
     }
     json += "]";
-    server.send(200, "application/json", json);
+    WiFi.scanDelete();
+    server.send(200, "application/json; charset=utf-8", json);
 }
 
 void save_config() {
     // читаем POST параметры
     String ssid = server.arg("ssid");
     String pass = server.arg("pass");
-    String station = server.arg("station");
 
     if (ssid.length() == 0) {
         server.send(400, "text/plain; charset=utf-8", "Ошибка: не выбрана WiFi сеть");
@@ -198,18 +308,7 @@ void save_config() {
     data.wifi_ssid[sizeof(data.wifi_ssid) - 1] = '\0';
     strncpy(data.wifi_pass, pass.c_str(), sizeof(data.wifi_pass) - 1);
     data.wifi_pass[sizeof(data.wifi_pass) - 1] = '\0';
-    strncpy(data.custom_station, station.c_str(), sizeof(data.custom_station) - 1);
-    data.custom_station[sizeof(data.custom_station) - 1] = '\0';
     data.wifi_configured = 1;
-
-    // если задана станция — добавить её в список станций
-    if (station.length() > 0 && stationData.count < MAX_STATIONS) {
-        strncpy(stationData.urls[stationData.count], station.c_str(), MAX_URL_LEN - 1);
-        stationData.urls[stationData.count][MAX_URL_LEN - 1] = '\0';
-        stationData.count++;
-        stationData.initialized = 1;
-        stationMemory.updateNow();
-    }
 
     // сохраняем в EEPROM
     memory.updateNow();
@@ -221,19 +320,21 @@ void save_config() {
 }
 
 void handle_stations_get() {
-    String json = "{\"stations\":[";
+    String json = "{\"current\":";
+    json += String(stationData.current);
+    json += ",\"stations\":[";
     for (uint8_t i = 0; i < stationData.count; i++) {
         if (i) json += ",";
-        json += "\"" + String(stationData.urls[i]) + "\"";
+        json += "\"" + json_escape(String(stationData.urls[i])) + "\"";
     }
     json += "]}";
-    server.send(200, "application/json", json);
+    server.send(200, "application/json; charset=utf-8", json);
 }
 
 void handle_station_add() {
     String url = server.arg("url");
     if (url.length() == 0 || stationData.count >= MAX_STATIONS) {
-        server.send(400, "text/plain", "Ошибка: нет места или пустой URL");
+        server.send(400, "text/plain; charset=utf-8", "Ошибка: нет места или пустой URL");
         return;
     }
     strncpy(stationData.urls[stationData.count], url.c_str(), MAX_URL_LEN - 1);
@@ -241,14 +342,14 @@ void handle_station_add() {
     stationData.count++;
     stationData.initialized = 1;
     stationMemory.updateNow();
-    server.send(200, "text/plain", "OK: станция добавлена");
+    server.send(200, "text/plain; charset=utf-8", "OK: станция добавлена");
 }
 
 void handle_station_delete() {
     String idxStr = server.arg("idx");
     int idx = idxStr.toInt();
     if (idx < 0 || idx >= stationData.count) {
-        server.send(400, "text/plain", "Ошибка индекса");
+        server.send(400, "text/plain; charset=utf-8", "Ошибка индекса");
         return;
     }
     for (uint8_t i = idx; i < stationData.count - 1; i++) {
@@ -256,9 +357,10 @@ void handle_station_delete() {
         stationData.urls[i][MAX_URL_LEN - 1] = '\0';
     }
     stationData.count--;
+    if (idx < stationData.current) stationData.current--;
     if (stationData.current >= stationData.count) stationData.current = stationData.count > 0 ? stationData.count - 1 : 0;
     stationMemory.updateNow();
-    server.send(200, "text/plain", "OK: станция удалена");
+    server.send(200, "text/plain; charset=utf-8", "OK: станция удалена");
 }
 
 void handle_station_move() {
@@ -267,12 +369,12 @@ void handle_station_move() {
     int idx = idxStr.toInt();
     int dir = dirStr.toInt();
     if (idx < 0 || idx >= stationData.count) {
-        server.send(400, "text/plain", "Ошибка индекса");
+        server.send(400, "text/plain; charset=utf-8", "Ошибка индекса");
         return;
     }
     int newIdx = idx + dir;
     if (newIdx < 0 || newIdx >= stationData.count) {
-        server.send(400, "text/plain", "Нельзя переместить");
+        server.send(400, "text/plain; charset=utf-8", "Нельзя переместить");
         return;
     }
     char temp[MAX_URL_LEN];
@@ -285,7 +387,7 @@ void handle_station_move() {
     if (stationData.current == idx) stationData.current = newIdx;
     else if (stationData.current == newIdx) stationData.current = idx;
     stationMemory.updateNow();
-    server.send(200, "text/plain", "OK: перемещено");
+    server.send(200, "text/plain; charset=utf-8", "OK: перемещено");
 }
 
 void handle_station_update() {
@@ -293,13 +395,33 @@ void handle_station_update() {
     String url = server.arg("url");
     int idx = idxStr.toInt();
     if (idx < 0 || idx >= stationData.count || url.length() == 0) {
-        server.send(400, "text/plain", "Ошибка");
+        server.send(400, "text/plain; charset=utf-8", "Ошибка");
         return;
     }
     strncpy(stationData.urls[idx], url.c_str(), MAX_URL_LEN - 1);
     stationData.urls[idx][MAX_URL_LEN - 1] = '\0';
     stationMemory.updateNow();
-    server.send(200, "text/plain", "OK: обновлено");
+    if (!wifi_fallback && idx == stationData.current) {
+        reconnect = stationData.urls[stationData.current];
+        if (audio.isRunning()) audio.pauseResume();
+    }
+    server.send(200, "text/plain; charset=utf-8", "OK: обновлено");
+}
+
+void handle_station_select() {
+    String idxStr = server.arg("idx");
+    int idx = idxStr.toInt();
+    if (idx < 0 || idx >= stationData.count) {
+        server.send(400, "text/plain; charset=utf-8", "Ошибка индекса");
+        return;
+    }
+    stationData.current = idx;
+    stationMemory.updateNow();
+    if (!wifi_fallback) {
+        reconnect = stationData.urls[stationData.current];
+        if (audio.isRunning()) audio.pauseResume();
+    }
+    server.send(200, "text/plain; charset=utf-8", "OK: станция выбрана");
 }
 
 void handle_stations_page() {
@@ -426,6 +548,11 @@ void core0(void* p) {
         if (WiFi.status() == WL_CONNECTED) {
             Serial.println();
             Serial.println(WiFi.localIP());
+            if (MDNS.begin("benderadio")) {
+                MDNS.addService("http", "tcp", 80);
+                Serial.println("mDNS: http://benderadio.local");
+            }
+            start_web_server(false);
             change_state();
         } else {
             wifi_fallback = true;
@@ -448,9 +575,10 @@ void core0(void* p) {
         memory.tick();
         stationMemory.tick();
 
+        server.handleClient();
+
         if (wifi_fallback) {
             dnsServer.processNextRequest();
-            server.handleClient();
 
             // Бегущая строка с IP на области рта
             if (ip_scroll_tmr) {
